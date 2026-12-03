@@ -650,7 +650,7 @@ export default function TambahSetoranForm() {
         </div>
 
         {/* Kolom Kanan - Ringkasan */}
-        <div className="space-y-6 lg:sticky lg:top-20 lg:self-start">
+        <div className="space-y-6 lg:sticky lg:top-20 lg:z-20 lg:h-fit lg:self-start">
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
             <div className="bg-emerald-700 text-white p-4 font-semibold text-xs tracking-wider uppercase">
               Ringkasan Setoran

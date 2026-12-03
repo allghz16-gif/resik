@@ -16,7 +16,20 @@ import {
   X,
 } from "lucide-react";
 import { formatRupiah } from "@/lib/utils";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+
+function isDuplicateEmailError(error: unknown) {
+  if (!(error instanceof ApiError)) return false;
+
+  const messages = [error.message, error.errors?.email].filter(
+    (message): message is string => Boolean(message),
+  );
+  return messages.some((message) =>
+    /email.*(?:sudah|telah|already).*(?:terdaftar|registered|digunakan|used|exists)|(?:terdaftar|registered).*(?:email)/i.test(
+      message,
+    ),
+  );
+}
 
 export default function EditNasabahAdminPage() {
   const params = useParams();
@@ -36,6 +49,7 @@ export default function EditNasabahAdminPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [showDeactivateConfirm, setShowDeactivateConfirm] = useState(false);
+  const [showDuplicateEmailModal, setShowDuplicateEmailModal] = useState(false);
   const [isDeactivating, setIsDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -93,10 +107,14 @@ export default function EditNasabahAdminPage() {
       router.push(`/nasabah/detail/${idNasabah}`);
     } catch (error) {
       console.error("Terjadi kesalahan saat menyimpan:", error);
-      alert(
-        (error as Error).message ||
-          "Gagal memperbarui data nasabah. Periksa kembali inputan Anda.",
-      );
+      if (isDuplicateEmailError(error)) {
+        setShowDuplicateEmailModal(true);
+      } else {
+        alert(
+          (error as Error).message ||
+            "Gagal memperbarui data nasabah. Periksa kembali inputan Anda.",
+        );
+      }
     } finally {
       setIsSaving(false);
     }
@@ -407,6 +425,61 @@ export default function EditNasabahAdminPage() {
                 {isDeactivating ? "Memproses..." : "Ya, Nonaktifkan"}
               </button>
             </div>
+          </section>
+        </div>
+      )}
+
+      {showDuplicateEmailModal && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowDuplicateEmailModal(false);
+            }
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="duplicate-email-title"
+            aria-describedby="duplicate-email-description"
+            className="relative w-full max-w-sm rounded-3xl border border-gray-100 bg-white p-6 text-center shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setShowDuplicateEmailModal(false)}
+              aria-label="Tutup notifikasi"
+              className="absolute right-4 top-4 rounded-full p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+              <Mail className="h-6 w-6" />
+            </div>
+            <h2 id="duplicate-email-title" className="text-base font-bold text-gray-900">
+              Email Sudah Terdaftar
+            </h2>
+            <p
+              id="duplicate-email-description"
+              className="mt-2 text-xs leading-relaxed text-gray-500"
+            >
+              Gunakan alamat email lain untuk data nasabah ini. Email yang sudah terdaftar tidak dapat digunakan kembali.
+            </p>
+
+            <div className="mt-4 rounded-xl bg-[#faf6ea] px-4 py-3 text-left">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-gray-400">
+                Email yang dimasukkan
+              </p>
+              <p className="mt-1 break-all text-xs font-semibold text-gray-800">{email}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowDuplicateEmailModal(false)}
+              className="mt-4 w-full rounded-xl bg-[#025E43] py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-[#014a35]"
+            >
+              Periksa Email
+            </button>
           </section>
         </div>
       )}
