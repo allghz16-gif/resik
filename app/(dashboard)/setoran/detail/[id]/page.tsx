@@ -497,13 +497,6 @@ export default function DetailSetoranPage() {
                   >
                     {statusSetoran === "DITOLAK" ? "Ditolak" : "Berhasil"}
                   </p>
-                  <p className={`text-[10px] ${statusSetoran === "DITOLAK" ? "text-red-500" : "text-gray-400"}`}>
-                    {statusSetoran === "BERHASIL"
-                      ? "Setoran telah diverifikasi"
-                      : statusSetoran === "DITOLAK"
-                        ? alasanPenolakan || "Setoran ditolak oleh admin"
-                        : "Belum selesai"}
-                  </p>
                 </div>
               </div>
             </div>
