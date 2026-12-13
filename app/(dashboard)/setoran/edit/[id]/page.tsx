@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CheckCircle2,
   Clock,
+  XCircle,
   AlertCircle,
   User,
   Image as ImageIcon,
@@ -454,10 +455,12 @@ export default function DetailSetoranPage() {
                   <Clock className="w-3 h-3" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-gray-900">
-                    Menunggu Verifikasi
+                  <p className={`text-xs font-bold ${statusSetoran === "VERIFIKASI" ? "text-gray-900" : "text-gray-500"}`}>
+                    {statusSetoran === "VERIFIKASI"
+                      ? "Menunggu Verifikasi"
+                      : "Verifikasi Selesai"}
                   </p>
-                  <p className="text-[10px] text-amber-600 italic">
+                  <p className={`text-[10px] italic ${statusSetoran === "VERIFIKASI" ? "text-amber-600" : "text-gray-400"}`}>
                     {statusSetoran === "VERIFIKASI"
                       ? "Sedang dalam antrian admin"
                       : `Diproses ${formatTanggal(data.diverifikasi_at, true)}`}
@@ -467,20 +470,26 @@ export default function DetailSetoranPage() {
 
               <div className="relative">
                 <div
-                  className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full ${statusSetoran === "BERHASIL" ? "bg-emerald-600 ring-4 ring-white" : "bg-gray-200"} flex items-center justify-center text-white`}
+                  className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full ${statusSetoran === "BERHASIL" ? "bg-emerald-600 ring-4 ring-white" : statusSetoran === "DITOLAK" ? "bg-red-600 ring-4 ring-white" : "bg-gray-200"} flex items-center justify-center text-white`}
                 >
-                  <CheckCircle2 className="w-3 h-3" />
+                  {statusSetoran === "DITOLAK" ? (
+                    <XCircle className="w-3 h-3" />
+                  ) : (
+                    <CheckCircle2 className="w-3 h-3" />
+                  )}
                 </div>
                 <div>
                   <p
-                    className={`text-xs font-bold ${statusSetoran === "BERHASIL" ? "text-emerald-700" : "text-gray-400"}`}
+                    className={`text-xs font-bold ${statusSetoran === "BERHASIL" ? "text-emerald-700" : statusSetoran === "DITOLAK" ? "text-red-700" : "text-gray-400"}`}
                   >
-                    Berhasil
+                    {statusSetoran === "DITOLAK" ? "Ditolak" : "Berhasil"}
                   </p>
-                  <p className="text-[10px] text-gray-400">
+                  <p className={`text-[10px] ${statusSetoran === "DITOLAK" ? "text-red-500" : "text-gray-400"}`}>
                     {statusSetoran === "BERHASIL"
                       ? "Setoran telah diverifikasi"
-                      : "Belum selesai"}
+                      : statusSetoran === "DITOLAK"
+                        ? alasanPenolakan || "Setoran ditolak oleh admin"
+                        : "Belum selesai"}
                   </p>
                 </div>
               </div>
