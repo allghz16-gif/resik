@@ -12,6 +12,7 @@ import {
 
 type FormValue = {
   nama: string;
+  nik: string;
   telepon: string;
   email: string;
   alamat: string;
@@ -20,6 +21,7 @@ type FormValue = {
 
 const EMPTY_FORM: FormValue = {
   nama: "",
+  nik: "",
   telepon: "",
   email: "",
   alamat: "",
@@ -34,7 +36,18 @@ function normalizePhone(value: string) {
 
 function getErrorDetails(error: unknown) {
   if (error instanceof ApiError) {
-    const reasons = Object.values(error.errors ?? {}).filter(Boolean);
+    const fieldLabels: Record<string, string> = {
+      nama: "Nama lengkap",
+      nik: "NIK",
+      telepon: "Nomor telepon",
+      alamat: "Alamat",
+      email: "Email",
+    };
+    const reasons = Object.entries(error.errors ?? {})
+      .filter(([, message]) => Boolean(message))
+      .map(([field, message]) =>
+        field === "_" ? message : `${fieldLabels[field] ?? field}: ${message}`,
+      );
     return {
       reasons: reasons.length > 0 ? reasons : [error.message],
       code: error.status > 0 ? `HTTP ${error.status}` : "NETWORK",
@@ -66,10 +79,11 @@ export default function NasabahCreateForm() {
     try {
       const payload = new FormData();
       payload.append("nama", form.nama.trim());
+      payload.append("nik", form.nik.trim());
       payload.append("telepon", normalizePhone(form.telepon));
+      payload.append("alamat", form.alamat.trim());
       payload.append("status", form.status);
       if (form.email.trim()) payload.append("email", form.email.trim());
-      if (form.alamat.trim()) payload.append("alamat", form.alamat.trim());
 
       const { data } = await nasabahApi.create(payload);
       setShowConfirm(false);
@@ -116,10 +130,31 @@ export default function NasabahCreateForm() {
               Nama lengkap *
               <input
                 required
-                maxLength={150}
+                maxLength={100}
                 value={form.nama}
                 onChange={(event) => setForm({ ...form, nama: event.target.value })}
                 autoComplete="name"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2.5 font-normal outline-none focus:border-emerald-700"
+              />
+            </label>
+
+            <label className="block space-y-1.5 text-xs font-semibold text-gray-700">
+              NIK *
+              <input
+                required
+                type="text"
+                inputMode="numeric"
+                minLength={16}
+                maxLength={16}
+                pattern="[0-9]{16}"
+                value={form.nik}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    nik: event.target.value.replace(/\D/g, "").slice(0, 16),
+                  })
+                }
+                placeholder="16 digit NIK"
                 className="w-full rounded-lg border border-gray-200 px-3 py-2.5 font-normal outline-none focus:border-emerald-700"
               />
             </label>
@@ -145,7 +180,7 @@ export default function NasabahCreateForm() {
               Email <span className="font-normal text-gray-400">(opsional)</span>
               <input
                 type="email"
-                maxLength={254}
+                maxLength={150}
                 autoComplete="email"
                 value={form.email}
                 onChange={(event) => setForm({ ...form, email: event.target.value })}
@@ -154,9 +189,11 @@ export default function NasabahCreateForm() {
             </label>
 
             <label className="block space-y-1.5 text-xs font-semibold text-gray-700">
-              Alamat <span className="font-normal text-gray-400">(opsional)</span>
+              Alamat *
               <textarea
+                required
                 rows={3}
+                minLength={5}
                 maxLength={500}
                 autoComplete="street-address"
                 value={form.alamat}
@@ -203,7 +240,9 @@ export default function NasabahCreateForm() {
       {showConfirm && (
         <ConfirmSaveModal
           nama={form.nama.trim()}
+          nik={form.nik.trim()}
           telepon={normalizePhone(form.telepon)}
+          alamat={form.alamat.trim()}
           status={form.status}
           saving={saving}
           onCancel={() => setShowConfirm(false)}

@@ -101,14 +101,18 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function ConfirmSaveModal({
   nama,
+  nik,
   telepon,
+  alamat,
   status,
   saving,
   onCancel,
   onConfirm,
 }: {
   nama: string;
+  nik: string;
   telepon: string; // sudah dalam format lokal tanpa 0, mis. "812xxxx"
+  alamat: string;
   status: Status;
   saving: boolean;
   onCancel: () => void;
@@ -131,10 +135,12 @@ export function ConfirmSaveModal({
 
       <div className="mt-4 divide-y divide-[#eadfc2] rounded-xl bg-[#faf6ea] px-4 py-2">
         <Row label="Nama Lengkap">{nama}</Row>
+        <Row label="NIK">{nik}</Row>
         <Row label="ID Nasabah">
           <span className="text-[#025E43]">Dibuat otomatis</span>
         </Row>
         <Row label="Nomor Telepon">+62 {telepon}</Row>
+        <Row label="Alamat">{alamat}</Row>
         <Row label="Saldo Awal">Rp 0</Row>
         <Row label="Status">
           <StatusBadge status={status} />
