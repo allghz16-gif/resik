@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Users,
   PackageCheck,
@@ -43,6 +43,8 @@ import { api } from "@/lib/api";
 import { API_BASE } from "@/lib/backend";
 import { dashboardService } from "@/services/dashboard.service";
 import { formatNumberID, formatRupiah } from "@/lib/utils";
+import Avatar from "@/components/ui/avatar";
+import { useCurrentUser } from "@/hooks/use-current-user";
 
 type TabLaporan = "overview" | "setoran" | "saldo" | "nasabah";
 
@@ -206,10 +208,91 @@ interface EksporItem {
   namaFile: string;
   tipeLaporan: string;
   dibuatOleh: string;
-  avatar: string;
+  avatar: string | null;
   tanggal: string;
   status: "SELESAI" | "PROSES" | "GAGAL";
-  format: "pdf" | "xlsx";
+  format: "pdf" | "csv";
+  periode: string;
+}
+
+const EXPORT_HISTORY_KEY = "resik:laporan:riwayat-ekspor:v1";
+const EXPORT_HISTORY_EVENT = "resik:laporan:riwayat-ekspor";
+const MAX_EXPORT_HISTORY = 20;
+const SERVER_HISTORY_SNAPSHOT = "__server_history_snapshot__";
+const UNAVAILABLE_HISTORY_SNAPSHOT = "__history_storage_unavailable__";
+
+function isEksporItem(value: unknown): value is EksporItem {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.namaFile === "string" &&
+    typeof item.tipeLaporan === "string" &&
+    typeof item.dibuatOleh === "string" &&
+    (typeof item.avatar === "string" || item.avatar === null) &&
+    typeof item.tanggal === "string" &&
+    item.status === "SELESAI" &&
+    (item.format === "pdf" || item.format === "csv") &&
+    typeof item.periode === "string"
+  );
+}
+
+function getExportHistorySnapshot() {
+  try {
+    return window.localStorage.getItem(EXPORT_HISTORY_KEY) ?? "[]";
+  } catch {
+    return UNAVAILABLE_HISTORY_SNAPSHOT;
+  }
+}
+
+function subscribeToExportHistory(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(EXPORT_HISTORY_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(EXPORT_HISTORY_EVENT, onChange);
+  };
+}
+
+function parseExportHistory(snapshot: string) {
+  if (snapshot === SERVER_HISTORY_SNAPSHOT) {
+    return { items: [] as EksporItem[], loading: true, error: "" };
+  }
+  if (snapshot === UNAVAILABLE_HISTORY_SNAPSHOT) {
+    return {
+      items: [] as EksporItem[],
+      loading: false,
+      error: "Riwayat ekspor tidak dapat diakses di penyimpanan browser.",
+    };
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    if (!Array.isArray(parsed)) throw new Error("Format riwayat ekspor tidak valid.");
+    const items = parsed.filter(isEksporItem).slice(0, MAX_EXPORT_HISTORY);
+    return {
+      items,
+      loading: false,
+      error:
+        items.length === parsed.length
+          ? ""
+          : "Sebagian riwayat ekspor tersimpan dengan format yang tidak valid.",
+    };
+  } catch {
+    return {
+      items: [] as EksporItem[],
+      loading: false,
+      error: "Riwayat ekspor sebelumnya tidak dapat dibaca dari browser.",
+    };
+  }
+}
+
+function saveExportHistory(item: EksporItem) {
+  const history = parseExportHistory(getExportHistorySnapshot());
+  if (history.error) throw new Error(history.error);
+  const updated = [item, ...history.items].slice(0, MAX_EXPORT_HISTORY);
+  window.localStorage.setItem(EXPORT_HISTORY_KEY, JSON.stringify(updated));
+  window.dispatchEvent(new Event(EXPORT_HISTORY_EVENT));
 }
 
 export default function LaporanPage() {
@@ -283,15 +366,45 @@ function OverviewTab({
   // State Modal
   const [isEksporModalOpen, setIsEksporModalOpen] = useState(false);
   const [isRiwayatModalOpen, setIsRiwayatModalOpen] = useState(false);
-
-  // Data Riwayat Ekspor dikosongkan
-  const [riwayatList] = useState<EksporItem[]>([]);
   const [exportMessage, setExportMessage] = useState("");
+  const user = useCurrentUser();
+  const historySnapshot = useSyncExternalStore(
+    subscribeToExportHistory,
+    getExportHistorySnapshot,
+    () => SERVER_HISTORY_SNAPSHOT,
+  );
+  const historyState = useMemo(
+    () => parseExportHistory(historySnapshot),
+    [historySnapshot],
+  );
+  const riwayatList = historyState.items;
 
-  const handleDownload = () => {
-    setExportMessage(
-      "Unduhan belum tersedia karena file laporan belum dibuat oleh server.",
-    );
+  const recordExport = (format: "csv" | "pdf", periode: string, today: Date) => {
+    const createdAt = new Date();
+    const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    const item: EksporItem = {
+      id: `${createdAt.toISOString()}-${format}`,
+      namaFile: `laporan-setoran-${date}.${format}`,
+      tipeLaporan: "Laporan Setoran",
+      dibuatOleh: user?.nama || "Admin",
+      avatar: user?.foto ?? null,
+      tanggal: createdAt.toLocaleString("id-ID"),
+      status: "SELESAI",
+      format,
+      periode,
+    };
+    try {
+      saveExportHistory(item);
+      return "";
+    } catch (error) {
+      return error instanceof Error
+        ? `Laporan berhasil dibuat, tetapi riwayat tidak tersimpan: ${error.message}`
+        : "Laporan berhasil dibuat, tetapi riwayat tidak tersimpan di browser.";
+    }
+  };
+
+  const handleReexport = (item: EksporItem) => {
+    void handleProsesEkspor(item.format, item.periode);
   };
 
   const handleProsesEkspor = async (format: "csv" | "pdf", periode: string) => {
@@ -338,7 +451,8 @@ function OverviewTab({
         printWindow.document.close();
         printWindow.focus();
         printWindow.print();
-        setExportMessage("Dialog cetak PDF dibuka.");
+        const historyError = recordExport(format, periode, today);
+        setExportMessage(historyError || "Dialog cetak PDF dibuka.");
         setIsEksporModalOpen(false);
         return;
       }
@@ -352,7 +466,8 @@ function OverviewTab({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setExportMessage("Laporan berhasil diekspor.");
+      const historyError = recordExport("csv", periode, today);
+      setExportMessage(historyError || "Laporan berhasil diekspor.");
       setIsEksporModalOpen(false);
     } catch (error) {
       setExportMessage(error instanceof Error ? error.message : "Gagal mengekspor laporan.");
@@ -378,12 +493,12 @@ function OverviewTab({
         </button>
       </div>
 
-      {exportMessage && (
+      {(exportMessage || historyState.error) && (
         <p
           role="status"
           className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
         >
-          {exportMessage}
+          {exportMessage || historyState.error}
         </p>
       )}
 
@@ -471,9 +586,14 @@ function OverviewTab({
       {/* Tabel Riwayat Ekspor Terbaru */}
       <div className="bg-[#F6ECDB] rounded-2xl border border-[#E8DABF] overflow-hidden">
         <div className="p-5 border-b border-[#E0D0B3] flex items-center justify-between">
-          <h3 className="font-bold text-sm text-gray-900">
-            Riwayat Ekspor Terbaru
-          </h3>
+          <div>
+            <h3 className="font-bold text-sm text-gray-900">
+              Riwayat Ekspor Terbaru
+            </h3>
+            <p className="mt-1 text-[10px] text-gray-500">
+              Tersimpan di browser ini, maksimal 20 ekspor terakhir.
+            </p>
+          </div>
           {riwayatList.length > 0 && (
             <button
               onClick={() => setIsRiwayatModalOpen(true)}
@@ -502,7 +622,9 @@ function OverviewTab({
                     colSpan={6}
                     className="py-10 text-center text-gray-500 italic"
                   >
-                    Belum ada riwayat ekspor laporan.
+                    {historyState.loading
+                      ? "Memuat riwayat ekspor..."
+                      : "Belum ada riwayat ekspor laporan."}
                   </td>
                 </tr>
               ) : (
@@ -519,11 +641,7 @@ function OverviewTab({
                     </td>
                     <td className="py-3.5 px-5">
                       <div className="flex items-center gap-2">
-                        <img
-                          src={item.avatar}
-                          className="w-5 h-5 rounded-full object-cover"
-                          alt={item.dibuatOleh}
-                        />
+                        <Avatar name={item.dibuatOleh} src={item.avatar} size={20} />
                         <span>{item.dibuatOleh}</span>
                       </div>
                     </td>
@@ -535,8 +653,8 @@ function OverviewTab({
                     </td>
                     <td className="py-3.5 px-5 text-right">
                       <button
-                        onClick={handleDownload}
-                        title="Unduh File"
+                        onClick={() => handleReexport(item)}
+                        title="Ekspor ulang"
                         className="p-1.5 text-gray-600 hover:text-emerald-800 hover:bg-emerald-100/50 rounded-lg transition-colors cursor-pointer"
                       >
                         <Download className="w-4 h-4" />
@@ -563,7 +681,7 @@ function OverviewTab({
         <ModalLihatSemuaRiwayat
           riwayatList={riwayatList}
           onClose={() => setIsRiwayatModalOpen(false)}
-          onDownload={handleDownload}
+          onReexport={handleReexport}
         />
       )}
     </div>
@@ -680,11 +798,11 @@ function ModalEksporSemua({
 function ModalLihatSemuaRiwayat({
   riwayatList,
   onClose,
-  onDownload,
+  onReexport,
 }: {
   riwayatList: EksporItem[];
   onClose: () => void;
-  onDownload: (item: EksporItem) => void;
+  onReexport: (item: EksporItem) => void;
 }) {
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
@@ -695,7 +813,7 @@ function ModalLihatSemuaRiwayat({
               Semua Riwayat Ekspor
             </h3>
             <p className="text-xs text-gray-500">
-              Daftar seluruh berkas laporan yang telah di-generate sebelumnya.
+              Riwayat tersimpan di browser ini. Aksi akan mengekspor ulang periode yang sama.
             </p>
           </div>
           <button
@@ -739,11 +857,7 @@ function ModalLihatSemuaRiwayat({
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-2">
-                      <img
-                        src={item.avatar}
-                        className="w-5 h-5 rounded-full object-cover"
-                        alt={item.dibuatOleh}
-                      />
+                      <Avatar name={item.dibuatOleh} src={item.avatar} size={20} />
                       <span>{item.dibuatOleh}</span>
                     </div>
                   </td>
@@ -756,11 +870,11 @@ function ModalLihatSemuaRiwayat({
                   </td>
                   <td className="py-3 px-4 text-right">
                     <button
-                      onClick={() => onDownload(item)}
+                      onClick={() => onReexport(item)}
                       className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-[#025E43] font-bold rounded-lg text-[11px] flex items-center gap-1 ml-auto transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Unduh</span>
+                      <span>Ekspor Ulang</span>
                     </button>
                   </td>
                 </tr>
