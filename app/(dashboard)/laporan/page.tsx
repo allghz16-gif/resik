@@ -43,9 +43,121 @@ import { api } from "@/lib/api";
 import { API_BASE } from "@/lib/backend";
 import { dashboardService } from "@/services/dashboard.service";
 import { formatNumberID, formatRupiah } from "@/lib/utils";
-import type { DashboardSummary } from "@/types/dashboard";
 
 type TabLaporan = "overview" | "setoran" | "saldo" | "nasabah";
+
+type SetoranLaporanRow = {
+  id: number;
+  status: string;
+  total_berat: number | string;
+  total_nilai: number | string;
+  total_poin: number | string;
+  created_at: string;
+  jenis: string | null;
+};
+
+type SetoranLaporanPage = {
+  items: SetoranLaporanRow[];
+  total: number;
+};
+
+const BULAN_LAPORAN = [
+  "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+  "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+];
+
+const WARNA_JENIS = ["#025E43", "#3B82F6", "#F97316", "#8B5CF6", "#14B8A6"];
+
+function parseReportNumber(value: number | string, label: string) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Data ${label} tidak valid.`);
+  }
+  return parsed;
+}
+
+function getSetoranYearMonth(value: string) {
+  const match = /^(\d{4})-(\d{2})/.exec(value);
+  if (!match) throw new Error("Tanggal setoran tidak valid.");
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  if (month < 0 || month > 11) throw new Error("Tanggal setoran tidak valid.");
+  return { year, month };
+}
+
+async function getAllSetoranLaporan() {
+  const limit = 100;
+  const firstPage = await api<SetoranLaporanPage>(`/setoran?page=1&limit=${limit}`);
+  const total = Number(firstPage.data.total);
+  if (!Array.isArray(firstPage.data.items) || !Number.isInteger(total) || total < 0) {
+    throw new Error("Respons data setoran tidak valid.");
+  }
+
+  const items = [...firstPage.data.items];
+  for (let page = 2; items.length < total; page += 1) {
+    const result = await api<SetoranLaporanPage>(
+      `/setoran?page=${page}&limit=${limit}`,
+    );
+    if (!Array.isArray(result.data.items) || result.data.items.length === 0) {
+      throw new Error("Data setoran tidak lengkap. Silakan muat ulang laporan.");
+    }
+    items.push(...result.data.items);
+  }
+
+  if (items.length !== total) {
+    throw new Error("Jumlah data setoran berubah saat laporan dimuat. Silakan coba lagi.");
+  }
+  return items;
+}
+
+function summarizeSetoran(rows: SetoranLaporanRow[], year: number) {
+  const berhasil = rows.filter((row) => row.status.toLowerCase() === "berhasil");
+  let totalBerat = 0;
+  let totalPoin = 0;
+  let nilaiSetoranBerhasil = 0;
+  const transaksiPerJenis = new Map<string, number>();
+  const beratPerBulan = Array<number>(12).fill(0);
+  const nilaiPerBulan = Array<number>(12).fill(0);
+
+  for (const row of berhasil) {
+    const berat = parseReportNumber(row.total_berat, "berat setoran");
+    const poin = parseReportNumber(row.total_poin, "poin setoran");
+    const nilai = parseReportNumber(row.total_nilai, "nilai setoran");
+    const { year: tahunSetoran, month } = getSetoranYearMonth(row.created_at);
+
+    totalBerat += berat;
+    totalPoin += poin;
+    nilaiSetoranBerhasil += nilai;
+    const jenis = row.jenis?.trim() || "Tidak diketahui";
+    transaksiPerJenis.set(jenis, (transaksiPerJenis.get(jenis) ?? 0) + 1);
+    if (tahunSetoran === year) {
+      beratPerBulan[month] += berat;
+      nilaiPerBulan[month] += nilai;
+    }
+  }
+
+  return {
+    total: rows.length,
+    jumlahBerhasil: berhasil.length,
+    totalBerat,
+    totalPoin,
+    rataRataBerat: berhasil.length === 0 ? 0 : totalBerat / berhasil.length,
+    nilaiSetoranBerhasil,
+    komposisi: [...transaksiPerJenis.entries()].map(([name, value], index) => ({
+      name,
+      value,
+      color: WARNA_JENIS[index % WARNA_JENIS.length],
+    })),
+    trenBerat: BULAN_LAPORAN.map((name, month) => ({
+      name,
+      val: beratPerBulan[month],
+    })),
+    trenNilai: BULAN_LAPORAN.map((name, month) => ({
+      name,
+      masuk: nilaiPerBulan[month],
+    })),
+  };
+}
 
 const parseCsv = (value: string) => {
   const rows: string[][] = [];
@@ -674,22 +786,15 @@ function ModalLihatSemuaRiwayat({
 /* TAB LAPORAN SETORAN */
 /* ========================================================= */
 function SetoranTab() {
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [setoranCount, setSetoranCount] = useState<number | string | null>(null);
+  const [report, setReport] = useState<ReturnType<typeof summarizeSetoran> | null>(null);
   const [error, setError] = useState("");
-  const chartDataTrend: { name: string; val: number }[] = [];
-  const pieDataKomposisi: { name: string; value: number; color: string }[] = [];
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      dashboardService.getSummary(),
-      api<{ items: unknown[]; total: number }>("/setoran?page=1&limit=1"),
-    ])
-      .then(([{ data: dashboard }, { data: deposits }]) => {
-        if (!active) return;
-        setSummary(dashboard);
-        setSetoranCount(deposits.total);
+    const year = new Date().getFullYear();
+    getAllSetoranLaporan()
+      .then((rows) => {
+        if (active) setReport(summarizeSetoran(rows, year));
       })
       .catch((cause) => {
         if (active) setError(cause.message || "Gagal memuat laporan setoran.");
@@ -705,7 +810,7 @@ function SetoranTab() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Laporan Setoran</h1>
         <p className="text-xs text-gray-500 mt-0.5">
-          Analisis data penyetoran sampah secara berkala.
+          Rekap semua transaksi; berat dan poin dihitung dari setoran berhasil.
         </p>
       </div>
       {error && (
@@ -717,10 +822,10 @@ function SetoranTab() {
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
             <span className="text-xs text-gray-500 font-medium">
-              Total Setoran
+              Total Transaksi Setoran
             </span>
             <h3 className="text-2xl font-black text-gray-900 mt-1">
-              {formatNumberID(setoranCount)}
+              {formatNumberID(report?.total)}
             </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
@@ -730,11 +835,11 @@ function SetoranTab() {
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
             <span className="text-xs text-gray-500 font-medium">
-              Total Berat Setoran
+              Berat Setoran Berhasil
             </span>
             <h3 className="text-2xl font-black text-gray-900 mt-1">
-              {formatNumberID(summary?.total_setoran_kg, 2)}
-              {summary && (
+              {formatNumberID(report?.totalBerat, 2)}
+              {report && (
                 <span className="ml-1 text-xs font-normal text-gray-500">kg</span>
               )}
             </h3>
@@ -745,8 +850,10 @@ function SetoranTab() {
         </div>
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
-            <span className="text-xs text-gray-500 font-medium">Total Poin</span>
-            <h3 className="text-2xl font-black text-gray-900 mt-1">-</h3>
+            <span className="text-xs text-gray-500 font-medium">Poin Setoran Berhasil</span>
+            <h3 className="text-2xl font-black text-gray-900 mt-1">
+              {formatNumberID(report?.totalPoin)}
+            </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
             <Coins className="w-5 h-5" />
@@ -755,9 +862,12 @@ function SetoranTab() {
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
             <span className="text-xs text-gray-500 font-medium">
-              Rata-rata Berat
+              Rata-rata Berat Berhasil
             </span>
-            <h3 className="text-2xl font-black text-gray-900 mt-1">-</h3>
+            <h3 className="text-2xl font-black text-gray-900 mt-1">
+              {formatNumberID(report?.rataRataBerat, 2)}
+              {report && <span className="ml-1 text-xs font-normal text-gray-500">kg</span>}
+            </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
             <TrendingUp className="w-5 h-5" />
@@ -766,17 +876,21 @@ function SetoranTab() {
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
-          <h3 className="font-bold text-sm text-gray-900">Tren Berat Setoran</h3>
+          <h3 className="font-bold text-sm text-gray-900">
+            Tren Berat Setoran Berhasil ({new Date().getFullYear()})
+          </h3>
           <div className="h-64 w-full flex items-center justify-center">
-            {chartDataTrend.length === 0 ? (
-              <p className="text-xs text-gray-400 italic">Belum ada data grafik.</p>
+            {!report ? (
+              <p className="text-xs text-gray-400 italic">
+                {error ? "Data grafik tidak tersedia." : "Memuat data grafik..."}
+              </p>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartDataTrend}>
+                <AreaChart data={report.trenBerat}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                   <XAxis dataKey="name" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: "#64748B" }} />
                   <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: "#64748B" }} />
-                  <Tooltip />
+                  <Tooltip formatter={(value) => [`${formatNumberID(Number(value), 2)} kg`, "Berat"]} />
                   <Area type="monotone" dataKey="val" stroke="#025E43" strokeWidth={3} fill="#025E43" fillOpacity={0.1} />
                 </AreaChart>
               </ResponsiveContainer>
@@ -784,18 +898,21 @@ function SetoranTab() {
           </div>
         </div>
         <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4 flex flex-col justify-between">
-          <h3 className="font-bold text-sm text-gray-900">Komposisi Jenis</h3>
+          <h3 className="font-bold text-sm text-gray-900">Transaksi per Label Jenis</h3>
           <div className="h-48 w-full flex items-center justify-center relative">
-            {pieDataKomposisi.length === 0 ? (
-              <p className="text-xs text-gray-400 italic">Belum ada data komposisi.</p>
+            {!report || report.komposisi.length === 0 ? (
+              <p className="text-xs text-gray-400 italic">
+                {!report && !error ? "Memuat data komposisi..." : "Belum ada setoran berhasil."}
+              </p>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={pieDataKomposisi} innerRadius={55} outerRadius={75} paddingAngle={4} dataKey="value">
-                    {pieDataKomposisi.map((entry, index) => (
+                  <Pie data={report.komposisi} innerRadius={55} outerRadius={75} paddingAngle={4} dataKey="value">
+                    {report.komposisi.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={entry.color} />
                     ))}
                   </Pie>
+                  <Tooltip formatter={(value) => `${formatNumberID(Number(value))} transaksi`} />
                 </PieChart>
               </ResponsiveContainer>
             )}
@@ -810,16 +927,30 @@ function SetoranTab() {
 /* TAB LAPORAN SALDO */
 /* ========================================================= */
 function SaldoTab() {
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [report, setReport] = useState<{
+    totalSaldo: number;
+    rataRataSaldo: number;
+    totalSetoranBerhasil: number;
+    tren: { name: string; masuk: number }[];
+  } | null>(null);
   const [error, setError] = useState("");
-  const barDataSaldo: { name: string; masuk: number; keluar: number }[] = [];
 
   useEffect(() => {
     let active = true;
-    dashboardService
-      .getSummary()
-      .then(({ data }) => {
-        if (active) setSummary(data);
+    const year = new Date().getFullYear();
+    Promise.all([dashboardService.getSummary(), getAllSetoranLaporan()])
+      .then(([{ data: summary }, rows]) => {
+        const totalSaldo = parseReportNumber(summary.total_saldo, "total saldo");
+        const totalNasabah = parseReportNumber(summary.total_nasabah, "total nasabah");
+        const setoran = summarizeSetoran(rows, year);
+        if (active) {
+          setReport({
+            totalSaldo,
+            rataRataSaldo: totalNasabah === 0 ? 0 : totalSaldo / totalNasabah,
+            totalSetoranBerhasil: setoran.nilaiSetoranBerhasil,
+            tren: setoran.trenNilai,
+          });
+        }
       })
       .catch((cause) => {
         if (active) setError(cause.message || "Gagal memuat laporan saldo.");
@@ -834,7 +965,7 @@ function SaldoTab() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Laporan Saldo</h1>
         <p className="text-xs text-gray-500 mt-0.5">
-          Rekapitulasi perputaran keuangan dan saldo nasabah.
+          Saldo saat ini dari ringkasan server dan kredit setoran yang berhasil.
         </p>
       </div>
       {error && (
@@ -849,7 +980,7 @@ function SaldoTab() {
               Total Saldo Nasabah
             </span>
             <h3 className="text-xl font-black text-gray-900 mt-1">
-              {formatRupiah(summary?.total_saldo)}
+              {formatRupiah(report?.totalSaldo)}
             </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -858,8 +989,10 @@ function SaldoTab() {
         </div>
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
-            <span className="text-xs text-gray-500 font-medium">Saldo Masuk</span>
-            <h3 className="text-xl font-black text-gray-900 mt-1">-</h3>
+            <span className="text-xs text-gray-500 font-medium">Nilai Setoran Berhasil</span>
+            <h3 className="text-xl font-black text-gray-900 mt-1">
+              {formatRupiah(report?.totalSetoranBerhasil)}
+            </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
             <ArrowUpRight className="w-5 h-5" />
@@ -868,7 +1001,7 @@ function SaldoTab() {
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
             <span className="text-xs text-gray-500 font-medium">Saldo Keluar</span>
-            <h3 className="text-xl font-black text-gray-900 mt-1">-</h3>
+            <h3 className="text-sm font-bold text-gray-500 mt-1">Tidak tersedia</h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
             <ArrowDownLeft className="w-5 h-5" />
@@ -879,29 +1012,36 @@ function SaldoTab() {
             <span className="text-xs text-gray-500 font-medium">
               Rata-rata Saldo
             </span>
-            <h3 className="text-xl font-black text-gray-900 mt-1">-</h3>
+            <h3 className="text-xl font-black text-gray-900 mt-1">
+              {formatRupiah(report?.rataRataSaldo)}
+            </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
             <PieIcon className="w-5 h-5" />
           </div>
         </div>
       </div>
+      <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+        Data mutasi/penarikan saldo belum tersedia dari API, sehingga saldo keluar
+        tidak dihitung atau ditampilkan sebagai nol.
+      </p>
       <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
         <h3 className="font-bold text-sm text-gray-900">
-          Saldo Masuk vs Keluar
+          Nilai Setoran Berhasil per Bulan ({new Date().getFullYear()})
         </h3>
         <div className="h-60 w-full flex items-center justify-center">
-          {barDataSaldo.length === 0 ? (
-            <p className="text-xs text-gray-400 italic">Belum ada data saldo.</p>
+          {!report ? (
+            <p className="text-xs text-gray-400 italic">
+              {error ? "Data grafik tidak tersedia." : "Memuat data grafik..."}
+            </p>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={barDataSaldo}>
+              <BarChart data={report.tren}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                 <XAxis dataKey="name" tickLine={false} axisLine={false} tick={{ fontSize: 10 }} />
                 <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10 }} />
-                <Tooltip />
+                <Tooltip formatter={(value) => formatRupiah(Number(value))} />
                 <Bar dataKey="masuk" fill="#3B82F6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="keluar" fill="#F97316" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -916,20 +1056,39 @@ function SaldoTab() {
 /* ========================================================= */
 function NasabahTab() {
   const [stats, setStats] = useState<{
-    total: number | string;
-    aktif: number | string;
-    baru: number | string;
+    total: number;
+    aktif: number;
+    baru: number;
+    nonaktif: number;
   } | null>(null);
+  const [lineDataPertumbuhan, setLineDataPertumbuhan] = useState<
+    { name: string; val: number }[] | null
+  >(null);
   const [error, setError] = useState("");
-  const lineDataPertumbuhan: { name: string; val: number }[] = [];
 
   useEffect(() => {
     let active = true;
-    api<{ total: number | string; aktif: number | string; baru: number | string }>(
-      "/nasabah/stats",
-    )
-      .then(({ data }) => {
-        if (active) setStats(data);
+    const year = new Date().getFullYear();
+    Promise.all([
+      api<{ total: number | string; aktif: number | string; baru: number | string }>(
+        "/nasabah/stats",
+      ),
+      dashboardService.getNasabahTrend(year),
+    ])
+      .then(([{ data }, { data: trend }]) => {
+        const total = parseReportNumber(data.total, "total nasabah");
+        const aktif = parseReportNumber(data.aktif, "nasabah aktif");
+        const baru = parseReportNumber(data.baru, "nasabah baru");
+        if (aktif > total) throw new Error("Jumlah nasabah aktif melebihi total nasabah.");
+        if (!Array.isArray(trend.data)) throw new Error("Data grafik nasabah tidak valid.");
+        const monthlyData = trend.data.map((value, index) => ({
+          name: BULAN_LAPORAN[index] ?? `Bulan ${index + 1}`,
+          val: parseReportNumber(value, "tren nasabah"),
+        }));
+        if (active) {
+          setStats({ total, aktif, baru, nonaktif: total - aktif });
+          setLineDataPertumbuhan(monthlyData);
+        }
       })
       .catch((cause) => {
         if (active) setError(cause.message || "Gagal memuat laporan nasabah.");
@@ -944,7 +1103,7 @@ function NasabahTab() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Laporan Nasabah</h1>
         <p className="text-xs text-gray-500 mt-0.5">
-          Analisis data pertumbuhan dan aktivitas nasabah bank sampah.
+          Ringkasan status nasabah dan pertumbuhan bulanan tahun {new Date().getFullYear()}.
         </p>
       </div>
       {error && (
@@ -995,7 +1154,9 @@ function NasabahTab() {
         <div className="bg-white p-5 rounded-2xl border border-gray-100 flex items-center justify-between">
           <div>
             <span className="text-xs text-gray-500 font-medium">Nonaktif</span>
-            <h3 className="text-2xl font-black text-gray-900 mt-1">-</h3>
+            <h3 className="text-2xl font-black text-gray-900 mt-1">
+              {formatNumberID(stats?.nonaktif)}
+            </h3>
           </div>
           <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
             <UserX className="w-5 h-5" />
@@ -1005,9 +1166,13 @@ function NasabahTab() {
       <div className="bg-white p-6 rounded-2xl border border-gray-100 space-y-4">
         <h3 className="font-bold text-sm text-gray-900">Pertumbuhan Nasabah</h3>
         <div className="h-64 w-full flex items-center justify-center">
-          {lineDataPertumbuhan.length === 0 ? (
+          {!lineDataPertumbuhan ? (
             <p className="text-xs text-gray-400 italic">
-              Belum ada data pertumbuhan nasabah.
+              {error ? "Data grafik tidak tersedia." : "Memuat data grafik..."}
+            </p>
+          ) : lineDataPertumbuhan.length === 0 ? (
+            <p className="text-xs text-gray-400 italic">
+              Belum ada data pertumbuhan nasabah pada tahun ini.
             </p>
           ) : (
             <ResponsiveContainer width="100%" height="100%">

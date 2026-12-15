@@ -144,6 +144,7 @@ export default function ProfilAdminPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
   useEffect(() => {
     if (cropCanvasRef.current && pendingCropImage) {
@@ -304,11 +305,10 @@ export default function ProfilAdminPage() {
         body: formData, // Menggunakan FormData karena mendukung file upload
       });
 
-      alert(res.message || "Profil berhasil diperbarui!");
+      setSuccessMessage(res.message || "Profil berhasil diperbarui!");
       setPasswordLama("");
       setPasswordBaru("");
       setKonfirmasiPassword("");
-      window.location.reload();
     } catch (error) {
       console.error("Terjadi kesalahan:", error);
       alert(
@@ -701,6 +701,38 @@ export default function ProfilAdminPage() {
           </button>
         </div>
       </div>
+      {successMessage && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-save-success-title"
+            className="w-full max-w-sm rounded-3xl border border-gray-100 bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-green-50">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-green-100 text-green-600">
+                <CheckCircle2 className="h-5 w-5" />
+              </span>
+            </div>
+            <h2
+              id="profile-save-success-title"
+              className="text-base font-bold text-gray-900"
+            >
+              Profil Berhasil Diperbarui
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-gray-500">
+              {successMessage}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 w-full rounded-xl bg-[#025E43] py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-[#014a35]"
+            >
+              Selesai
+            </button>
+          </div>
+        </div>
+      )}
     </form>
   );
 }
